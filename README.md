@@ -65,6 +65,7 @@ Tipp: Lege in Immich vorher ein Album an, z. B. über die Suche nach „Katze“
 | `--layout mixed\|squares` | gemischte Formate oder alles quadratisch |
 | `--seed N` | andere Anordnung bei gleichen Fotos |
 | `--background dark\|light\|mono` | Look außerhalb des Motivs |
+| `--dim 0..1` | Stärke der Abdunklung außerhalb des Motivs: 1 = voll (Standard), 0,6 = sanft, 0,35 = kaum noch Schrift |
 | `--gap-mm`, `--gap-color` | Fuge zwischen den Bildern |
 | `--drop-blurry 0.15` | Anteil der unschärfsten Bilder, der verworfen wird |
 

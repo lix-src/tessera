@@ -391,6 +391,9 @@ def main():
     lay.add_argument("--gap-color", default="#ffffff")
     lay.add_argument("--background", choices=["dark", "light", "mono"], default="dark",
                      help="Wie der Bereich ausserhalb des Motivs aussieht")
+    lay.add_argument("--dim", type=float, default=1.0,
+                     help="Staerke der Abdunklung ausserhalb des Motivs: 1 = voll (Standard), "
+                          "0.5 = halb, 0 = keine (Motiv dann kaum noch sichtbar)")
     lay.add_argument("--sort", choices=["hue", "light"], default="hue",
                      help="hue: Farbverlauf links->rechts; light: hell oben -> dunkel unten")
     lay.add_argument("--layout", choices=["mixed", "squares"], default="mixed",
@@ -479,6 +482,8 @@ def main():
     else:
         mask = mask_file(W, H, args.mask, args.invert_mask)
     bg = make_background(col, args.background)
+    if args.dim < 1.0:
+        bg = Image.blend(col, bg, max(0.0, args.dim))
     final = Image.composite(col, bg, mask)
 
     # 6) Ausgabe
