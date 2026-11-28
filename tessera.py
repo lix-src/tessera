@@ -26,7 +26,9 @@ import csv
 import json
 import math
 import os
+import re
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -40,19 +42,44 @@ EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".tif", ".tiff"}
 # ----------------------------------------------------------------- Immich ---
 def immich_get(url, key, binary=False):
     req = urllib.request.Request(url, headers={"x-api-key": key})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        data = r.read()
-    return data if binary else json.loads(data)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            data = r.read()
+    except urllib.error.HTTPError as e:
+        body = e.read()[:300].decode("utf-8", "replace")
+        raise RuntimeError(
+            f"Immich antwortet mit HTTP {e.code} auf {url}\n{body}\n"
+            "Pruefe URL und API-Key. Der Key braucht Rechte fuer Alben und Bilder "
+            "(album.read, asset.read, asset.view) oder 'Alle'.") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Immich nicht erreichbar ({url}): {e.reason}") from None
+    try:
+        return data if binary else json.loads(data)
+    except ValueError:
+        raise RuntimeError(f"Keine JSON-Antwort von {url}. Stimmt die Immich-URL "
+                           f"(ohne /api am Ende)? Anfang der Antwort: {data[:120]!r}") from None
 
 
 def fetch_album(base, key, album, cache):
-    base = base.rstrip("/")
-    albums = immich_get(f"{base}/api/albums", key)
-    match = [a for a in albums
-             if a["id"] == album or a["albumName"].strip().lower() == album.strip().lower()]
+    base = re.sub(r"/api/?$", "", base.strip().rstrip("/"))
+    found = {}
+    for query in ("", "?shared=true"):  # eigene und mit mir geteilte Alben
+        try:
+            for a in immich_get(f"{base}/api/albums{query}", key):
+                found[a["id"]] = a
+        except RuntimeError:
+            if not query:
+                raise
+    albums = list(found.values())
+    want = album.strip().lower()
+    match = [a for a in albums if a["id"] == album or a["albumName"].strip().lower() == want]
     if not match:
-        names = ", ".join(sorted(a["albumName"] for a in albums))
-        sys.exit(f"Album '{album}' nicht gefunden. Vorhanden: {names}")
+        part = [a for a in albums if want in a["albumName"].strip().lower()]
+        if len(part) == 1:
+            match = part
+    if not match:
+        names = ", ".join(f"'{a['albumName']}'" for a in sorted(albums, key=lambda x: x["albumName"])) or "(keine)"
+        sys.exit(f"Album '{album}' nicht gefunden. Das Konto des API-Keys sieht {len(albums)} Alben: {names}")
     detail = immich_get(f"{base}/api/albums/{match[0]['id']}", key)
     assets = [a for a in detail.get("assets", []) if a.get("type") == "IMAGE"]
     print(f"Album '{match[0]['albumName']}': {len(assets)} Bilder")
@@ -114,7 +141,7 @@ def filter_and_pick(infos, n_cells, drop_blurry):
     sharp = np.array([d["sharp"] for d in infos])
     thr = np.quantile(sharp, drop_blurry)
     for d in infos:
-        if d["sharp"] <= thr:
+        if d["sharp"] < thr:
             d["reason"] = "unscharf"
     # 2) Helligkeit
     for d in infos:
@@ -130,6 +157,11 @@ def filter_and_pick(infos, n_cells, drop_blurry):
                 continue
         kept_hash.append(d["dhash"])
     good = [d for d in infos if not d["reason"]]
+    if not good:
+        print("WARNUNG: alle Bilder waeren aussortiert worden - Filter werden uebergangen.")
+        for d in infos:
+            d["reason"] = ""
+        good = list(infos)
     # 4) Bestenauswahl
     score = rank01([d["sharp"] for d in good]) + rank01([d["color"] for d in good])
     order = np.argsort(-score)
@@ -347,7 +379,10 @@ def main():
     if args.input_dir:
         files = sorted(p for p in Path(args.input_dir).rglob("*") if p.suffix.lower() in EXT)
     elif args.immich and args.album and args.api_key:
-        files = fetch_album(args.immich, args.api_key, args.album, Path(args.cache))
+        try:
+            files = fetch_album(args.immich, args.api_key, args.album, Path(args.cache))
+        except RuntimeError as e:
+            sys.exit(str(e))
     else:
         sys.exit("Quelle fehlt: --input-dir ODER --immich + --album + API-Key.")
     print(f"{len(files)} Bilder gefunden")
