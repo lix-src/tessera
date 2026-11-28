@@ -40,8 +40,14 @@ EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".tif", ".tiff"}
 
 
 # ----------------------------------------------------------------- Immich ---
-def immich_get(url, key, binary=False):
-    req = urllib.request.Request(url, headers={"x-api-key": key})
+def immich_get(url, key, binary=False, payload=None):
+    headers = {"x-api-key": key}
+    body = None
+    if payload is not None:  # POST mit JSON
+        body = json.dumps(payload).encode()
+        headers["Content-Type"] = "application/json"
+        headers["Accept"] = "application/json"
+    req = urllib.request.Request(url, data=body, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
             data = r.read()
@@ -58,6 +64,20 @@ def immich_get(url, key, binary=False):
     except ValueError:
         raise RuntimeError(f"Keine JSON-Antwort von {url}. Stimmt die Immich-URL "
                            f"(ohne /api am Ende)? Anfang der Antwort: {data[:120]!r}") from None
+
+
+def album_assets_via_search(base, key, album_id):
+    """Neuere Immich-Versionen liefern die Bilder nicht mehr in /api/albums/{id}."""
+    items, page = [], 1
+    while True:
+        res = immich_get(f"{base}/api/search/metadata", key, payload={
+            "albumIds": [album_id], "type": "IMAGE", "size": 1000, "page": page})
+        block = res.get("assets", {})
+        items.extend(block.get("items", []))
+        nxt = block.get("nextPage")
+        if not nxt:
+            return items
+        page = int(nxt)
 
 
 def fetch_album(base, key, album, cache):
@@ -82,7 +102,16 @@ def fetch_album(base, key, album, cache):
         sys.exit(f"Album '{album}' nicht gefunden. Das Konto des API-Keys sieht {len(albums)} Alben: {names}")
     detail = immich_get(f"{base}/api/albums/{match[0]['id']}", key)
     assets = [a for a in detail.get("assets", []) if a.get("type") == "IMAGE"]
-    print(f"Album '{match[0]['albumName']}': {len(assets)} Bilder")
+    if not assets:
+        try:
+            assets = [a for a in album_assets_via_search(base, key, match[0]["id"])
+                      if a.get("type", "IMAGE") == "IMAGE"]
+        except RuntimeError as e:
+            print(f"Suche nach Album-Bildern fehlgeschlagen: {e}")
+    print(f"Album '{match[0]['albumName']}': {len(assets)} Bilder "
+          f"(Immich meldet {match[0].get('assetCount', '?')} Eintraege insgesamt)")
+    if not assets:
+        print("Hinweis: Enthaelt das Album nur Videos? Fehlt dem API-Key 'asset.read'?")
     cache.mkdir(parents=True, exist_ok=True)
     files = []
     for i, a in enumerate(assets, 1):
