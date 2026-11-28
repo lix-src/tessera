@@ -15,7 +15,9 @@ Die Fotos können alles sein: Essen, Autos, Tiere, Urlaub, Familie, Kinderzeichn
 3. **Besten auswählen** nach Schärfe und Farbigkeit.
 4. **Anordnen** im Farbverlauf: Farbton von links nach rechts, hell oben und dunkel unten.
 5. **Formate berücksichtigen** (`--layout mixed`): Quer-, Hoch- und Quadratformate bekommen passend geformte Felder. Das Ganze wirkt bewusst etwas chaotisch.
-6. **Motiv sichtbar machen**: Schriftzug, Herz, Kreis oder eigene Maske in voller Farbe, Hintergrund abgedunkelt, aufgehellt oder monochrom.
+6. **Motiv sichtbar machen**, wahlweise auf zwei Arten:
+   - `--render dim` (Standard): Schriftzug, Herz, Kreis oder eigene Maske in voller Farbe, Hintergrund abgedunkelt, aufgehellt oder monochrom.
+   - `--render color`: Die Bilder werden nach ihrer Farbe verteilt, sodass das Motiv aus den Farben der Bilder selbst entsteht (siehe unten).
 7. **Ausgeben**: JPEG und PDF in Druckgröße, eine Vorschau und `*_auswahl.csv` (welches Bild verwendet wurde, warum eines aussortiert wurde).
 
 ## Installation
@@ -52,6 +54,35 @@ Der Album-Name darf auch ein eindeutiger Teilname sein, alternativ geht die Albu
 
 Tipp: Lege in Immich vorher ein Album an, z. B. über die Suche nach „Katze“ oder „Auto“. Dann alles markieren und zum Album hinzufügen.
 
+## Farbdarstellung (`--render color`)
+
+![Beispiel: TESSERA in Farbdarstellung](docs/beispiel_farbe.jpg)
+
+*Gleiche Testbilder: Die hellen Bilder bilden den Schriftzug, die dunkleren den Hintergrund.*
+
+Statt den Hintergrund abzudunkeln, wertet das Skript die mittlere Farbe jedes Bildes aus und setzt jedes Bild dorthin, wo seine Farbe am besten passt:
+
+1. Jedes Feld bekommt eine **Zielfarbe**: Motivfarbe, Hintergrundfarbe oder an den Buchstabenkanten eine Mischung.
+2. Die Bilder werden so verteilt, dass ihre Farbe möglichst nah an der Zielfarbe liegt (Delta E im Lab-Farbraum). Bilder werden erst dann mehrfach verwendet, wenn es zu wenige gibt.
+3. **Nicht genug passende Bilder?** Dann wird ein Bild nur so weit **leicht eingefärbt**, wie nötig (`--tint`, `--tolerance`). Bilder, durch die eine Buchstabenkante läuft, werden etwas stärker angeglichen (`--edge`), damit die Kante scharf bleibt.
+4. Reicht das immer noch nicht für einen lesbaren Schriftzug, wird die dunklere Seite **zusätzlich abgedunkelt**, bis der Helligkeitsabstand `--min-contrast` erreicht ist. Optional kann mit `--dim` zusätzlich die klassische Abdunklung beigemischt werden.
+
+Ohne Farbangabe (`auto`) teilt das Skript die Bilder nach Helligkeit auf: Die hellsten bilden das Motiv, die übrigen den Hintergrund. Dabei zählt nur die Helligkeit, die Farbtöne der Fotos bleiben erhalten. Mit festen Farben wird auch der Farbton angeglichen:
+
+```bash
+# automatisch: helle Bilder = Schrift, dunkle = Hintergrund
+python3 tessera.py --input-dir ./fotos --text "HELLO" --render color --out mosaik
+
+# feste Farben: gelbe Schrift auf blauem Grund
+python3 tessera.py --input-dir ./fotos --text "HELLO" --render color \
+    --text-color "#f0c020" --bg-color "#203060" --out mosaik
+
+# rotes Herz, Hintergrund automatisch
+python3 tessera.py --input-dir ./fotos --shape heart --render color --text-color red --out herz
+```
+
+Je mehr Bilder es gibt und je unterschiedlicher sie in Farbe und Helligkeit sind, desto weniger muss eingefärbt werden. Das Skript gibt dazu die mittlere Farbabweichung und die Zahl eingefärbter Bilder aus. `--tint 0` schaltet das Einfärben ab, `--min-contrast 0` das zusätzliche Abdunkeln.
+
 ## Wichtige Optionen
 
 | Option | Bedeutung |
@@ -65,7 +96,14 @@ Tipp: Lege in Immich vorher ein Album an, z. B. über die Suche nach „Katze“
 | `--layout mixed\|squares` | gemischte Formate oder alles quadratisch |
 | `--seed N` | andere Anordnung bei gleichen Fotos |
 | `--background dark\|light\|mono` | Look außerhalb des Motivs |
-| `--dim 0..1` | Stärke der Abdunklung außerhalb des Motivs: 1 = voll (Standard), 0,6 = sanft, 0,35 = kaum noch Schrift |
+| `--dim 0..1` | Stärke der Abdunklung außerhalb des Motivs: 1 = voll (Standard), 0,6 = sanft, 0,35 = kaum noch Schrift. Bei `--render color` standardmäßig 0 |
+| `--render dim\|color` | Motiv durch Abdunkeln (Standard) oder durch die Farben der Bilder |
+| `--text-color`, `--bg-color` | Zielfarben bei `--render color`, z. B. `"#f0c020"`, `red` oder `auto` (Standard) |
+| `--text-tone light\|dark` | bei `auto`: Motiv aus hellen (Standard) oder dunklen Bildern |
+| `--tint 0..1` | höchstens so stark werden unpassende Bilder eingefärbt (Standard 0,5) |
+| `--tolerance` | Farbabweichung (Delta E), die ohne Einfärben akzeptiert wird (Standard 12) |
+| `--edge 0..1` | Mindest-Angleichung für Bilder auf der Motivkante (Standard 0,4) |
+| `--min-contrast` | Mindest-Helligkeitsabstand Motiv/Hintergrund (L\*, Standard 50, 0 = aus) |
 | `--gap-mm`, `--gap-color` | Fuge zwischen den Bildern |
 | `--drop-blurry 0.15` | Anteil der unschärfsten Bilder, der verworfen wird |
 

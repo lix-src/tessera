@@ -8,7 +8,8 @@ Ablauf:
   2. Aussortieren   (unscharf, zu dunkel/hell, Duplikate)
   3. Beste Bilder   (Schaerfe + Farbigkeit) fuer alle Rasterfelder auswaehlen
   4. Anordnen       (Farbverlauf: Farbton von links nach rechts, hell -> dunkel von oben nach unten)
-  5. Form sichtbar  (Schriftzug/Form in voller Farbe, Rest abgedunkelt/aufgehellt)
+  5. Form sichtbar  (Schriftzug/Form in voller Farbe, Rest abgedunkelt/aufgehellt -
+                     oder mit --render color: Bilder nach Farbe verteilt, Motiv aus den Bildfarben)
   6. Ausgabe        (JPEG + PDF in Druckgroesse, Vorschau, auswahl.csv)
 
 Beispiele:
@@ -17,6 +18,7 @@ Beispiele:
 
   python3 tessera.py --input-dir ./fotos --shape heart --out mosaik
   python3 tessera.py --input-dir ./fotos --mask meine_form.png --out mosaik
+  python3 tessera.py --input-dir ./fotos --text "HELLO" --render color --out mosaik
 
 Benoetigt: Python 3.9+, pip install pillow numpy
 """
@@ -155,7 +157,7 @@ def analyse(path):
     hue, sat, val = colorsys.rgb_to_hsv(*[float(x) for x in mean])
     ratio = w / h
     orient = 1 if ratio > 1.2 else (2 if ratio < 0.83 else 0)  # 0 quadratisch, 1 quer, 2 hoch
-    return dict(path=path, sharp=float(lap.var()), bright=float(gray.mean()),
+    return dict(path=path, sharp=float(lap.var()), bright=float(gray.mean()), rgb=mean,
                 color=float(color), dhash=dhash, hue=hue, sat=sat, light=float(gray.mean()),
                 orient=orient, reason="")
 
@@ -165,7 +167,7 @@ def rank01(values):
     return order / max(1, len(values) - 1)
 
 
-def filter_and_pick(infos, n_cells, drop_blurry):
+def filter_and_pick(infos, n_cells, drop_blurry, fill=True):
     # 1) unscharf
     sharp = np.array([d["sharp"] for d in infos])
     thr = np.quantile(sharp, drop_blurry)
@@ -197,7 +199,7 @@ def filter_and_pick(infos, n_cells, drop_blurry):
     chosen = [good[i] for i in order[:n_cells]]
     for i in order[n_cells:]:
         good[i]["reason"] = "nicht benoetigt (Platz voll)"
-    if len(chosen) < n_cells:
+    if fill and len(chosen) < n_cells:
         print(f"WARNUNG: nur {len(chosen)} brauchbare Bilder fuer {n_cells} Felder - "
               f"Bilder werden mehrfach verwendet. Mit --cols weniger Felder waehlen "
               f"oder --drop-blurry senken.")
@@ -367,6 +369,146 @@ def make_background(col, kind):
     return ImageOps.colorize(g, (20, 20, 20), (200, 200, 200))
 
 
+# ------------------------------------------------------- Farbdarstellung ----
+def rgb2lab(rgb):
+    """sRGB (0..1, Form (..., 3)) -> CIE-Lab (D65)."""
+    rgb = np.asarray(rgb, dtype=np.float64)
+    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    m = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
+    xyz = lin @ m.T / np.array([0.95047, 1.0, 1.08883])
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]),
+                     200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def lab2rgb(lab):
+    lab = np.asarray(lab, dtype=np.float64)
+    fy = (lab[..., 0] + 16) / 116
+    f = np.stack([fy + lab[..., 1] / 500, fy, fy - lab[..., 2] / 200], -1)
+    xyz = np.where(f > 0.2069, f ** 3, (f - 16 / 116) / 7.787) * np.array([0.95047, 1.0, 1.08883])
+    m = np.array([[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]])
+    lin = np.clip(xyz @ m.T, 0, 1)
+    return np.where(lin <= 0.0031308, 12.92 * lin, 1.055 * lin ** (1 / 2.4) - 0.055)
+
+
+def parse_color(value):
+    from PIL import ImageColor
+    try:
+        return np.array(ImageColor.getrgb(value)[:3], dtype=np.float64) / 255.0
+    except ValueError:
+        sys.exit(f"Unbekannte Farbe '{value}' (z. B. '#d02020', 'red' oder 'auto')")
+
+
+def auto_colors(pool, coverage, tone):
+    """Teilt die Bilder nach Helligkeit im Verhaeltnis Motiv/Hintergrund auf und
+    nimmt die typische Farbe jeder Gruppe. So reichen die Bilder fuer beide Seiten."""
+    lab = rgb2lab(np.array([d["rgb"] for d in pool]))
+    order = np.argsort(lab[:, 0])  # dunkel -> hell
+    k = int(round(len(pool) * (1 - coverage))) if tone == "light" else int(round(len(pool) * coverage))
+    k = min(max(k, 1), len(pool) - 1)
+    low, high = lab[order[:k]], lab[order[k:]]
+    text, bg = (high, low) if tone == "light" else (low, high)
+    # Zielhelligkeit etwas zu den Extremen ziehen, damit der Abstand groesser wird
+    qt, qb = (65, 35) if tone == "light" else (35, 65)
+    t, g = np.median(text, 0), np.median(bg, 0)
+    t[0], g[0] = np.percentile(text[:, 0], qt), np.percentile(bg[:, 0], qb)
+    return lab2rgb(t), lab2rgb(g)
+
+
+def color_dist(lab, target, w_ab):
+    """Delta E, bei dem der Farbton (a, b) mit w_ab gewichtet wird. w_ab = 1: volle
+    Farbe zaehlt; klein: fast nur die Helligkeit zaehlt (fuer 'auto'-Farben)."""
+    d = lab - target
+    return np.sqrt(d[..., 0] ** 2 + w_ab ** 2 * (d[..., 1] ** 2 + d[..., 2] ** 2))
+
+
+def assign_by_color(placements, pool, cov, text_rgb, bg_rgb, w_text, w_bg, orient_aware, seed):
+    """Verteilt die Bilder so auf die Felder, dass ihre mittlere Farbe moeglichst
+    gut zur Zielfarbe des Feldes passt (Motivfarbe, Hintergrundfarbe oder Mischung
+    an den Kanten). Gierig, extreme Felder zuerst, Wiederverwendung nur wenn noetig."""
+    rng = np.random.default_rng(seed)
+    n, m = len(pool), len(placements)
+    P = rgb2lab(np.array([d["rgb"] for d in pool]))
+    T = rgb2lab(bg_rgb[None] * (1 - cov[:, None]) + text_rgb[None] * cov[:, None])
+    wab = w_bg * (1 - cov) + w_text * cov
+    po = np.array([d["orient"] for d in pool])
+    shape2o = {v: k for k, v in SHAPES.items()}
+    want = [shape2o.get((w, h), -1) for _, _, w, h, _ in placements]
+    q = rank01([d["sharp"] for d in pool]) + rank01([d["color"] for d in pool])
+    qpen = (2 - q) * 2.0  # Schaerfe/Farbigkeit als leichter Bonus
+    limit = max(1, math.ceil(m / n))
+    uses = np.zeros(n, int)
+    order = np.argsort(-np.abs(cov - 0.5) + rng.random(m) * 0.2)
+    out = [None] * m
+    for j in order:
+        cost = color_dist(P, T[j], wab[j]) + qpen + uses * 30.0 + rng.random(n)
+        if orient_aware and want[j] >= 0:
+            cost = cost + np.where(po == want[j], 0.0, 40.0)
+        cost[uses >= limit] = np.inf
+        i = int(np.argmin(cost))
+        uses[i] += 1
+        out[j] = i
+    if limit > 1:
+        print(f"Hinweis: zu wenige Bilder, einzelne Bilder werden bis zu {limit}x verwendet.")
+    return [(r, c, w, h, pool[i]) for (r, c, w, h, _), i in zip(placements, out)], T, wab
+
+
+def tint_tile(arr, mask_crop, target_lab, w_ab, text_rgb, bg_rgb, w_text, w_bg, tint, tol, edge):
+    """Faerbt eine Kachel leicht in Richtung Zielfarbe, aber nur so weit wie noetig:
+    Abweichung bis 'tol' (Delta E) bleibt, darueber wird bis hoechstens 'tint'
+    verschoben. Teilweise abgedeckte Kacheln bekommen mindestens 'edge', damit die
+    Buchstabenkante auch quer durch ein Bild scharf bleibt. Bei 'auto'-Farben
+    (kleines w) wird nur die Helligkeit angeglichen, der Farbton bleibt."""
+    a = arr.astype(np.float32) / 255.0
+    mean = a.reshape(-1, 3).mean(0)
+    de = float(color_dist(rgb2lab(mean), target_lab, w_ab))
+    s = min(tint, max(0.0, 1 - tol / de)) if de > 0 else 0.0
+    mc = mask_crop.astype(np.float32) / 255.0
+    partial = 0.03 < mc.mean() < 0.97
+    if partial:
+        s = max(s, edge)
+    if s <= 0:
+        return arr, de, 0.0
+    tgt = bg_rgb.astype(np.float32) + mc[..., None] * (text_rgb - bg_rgb).astype(np.float32)
+    full = tgt - mean
+    luma = np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    gray = (full @ luma)[..., None]  # reine Helligkeitsverschiebung
+    wp = (w_bg + mc * (w_text - w_bg))[..., None]
+    a = a + s * (wp * full + (1 - wp) * gray)
+    return (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8), de, s
+
+
+def ensure_contrast(final, mask, min_contrast):
+    """Misst den Helligkeitsabstand Motiv/Hintergrund (L*) und dunkelt die dunklere
+    Seite zusaetzlich ab, falls er unter 'min_contrast' liegt."""
+    small = final.copy()
+    small.thumbnail((600, 600))
+    sm = np.asarray(mask.resize(small.size, Image.BOX), dtype=np.float32) / 255.0
+    L = rgb2lab(np.asarray(small, dtype=np.float64) / 255.0)[..., 0]
+    inside, outside = sm > 0.9, sm < 0.1
+    if not inside.any() or not outside.any():
+        return final
+    lt, lb = float(L[inside].mean()), float(L[outside].mean())
+    print(f"Helligkeitsabstand Motiv/Hintergrund: {abs(lt - lb):.0f} (Ziel >= {min_contrast:.0f})")
+    if abs(lt - lb) >= min_contrast:
+        return final
+    dark_is_bg = lb <= lt
+    l_dark, l_light = (lb, lt) if dark_is_bg else (lt, lb)
+    goal = max(5.0, l_light - min_contrast)
+    f = max(0.35, (goal / max(l_dark, 1.0)) ** 1.4)  # L* -> lineare Helligkeit (grob)
+    print(f"  zusaetzlich abgedunkelt: {'Hintergrund' if dark_is_bg else 'Motiv'} auf {f:.0%}")
+    arr = np.array(final)
+    mk = np.asarray(mask)
+    step = 256
+    for y in range(0, arr.shape[0], step):
+        w = mk[y:y + step].astype(np.float32) / 255.0
+        if dark_is_bg:
+            w = 1 - w
+        fac = 1 - (1 - f) * w
+        arr[y:y + step] = (arr[y:y + step] * fac[..., None] + 0.5).astype(np.uint8)
+    return Image.fromarray(arr)
+
+
 # ----------------------------------------------------------------- main -----
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
@@ -391,14 +533,35 @@ def main():
     lay.add_argument("--gap-color", default="#ffffff")
     lay.add_argument("--background", choices=["dark", "light", "mono"], default="dark",
                      help="Wie der Bereich ausserhalb des Motivs aussieht")
-    lay.add_argument("--dim", type=float, default=1.0,
-                     help="Staerke der Abdunklung ausserhalb des Motivs: 1 = voll (Standard), "
-                          "0.5 = halb, 0 = keine (Motiv dann kaum noch sichtbar)")
+    lay.add_argument("--dim", type=float, default=None,
+                     help="Staerke der Abdunklung ausserhalb des Motivs: 1 = voll (Standard bei "
+                          "--render dim), 0.5 = halb, 0 = keine. Bei --render color "
+                          "standardmaessig 0, kann aber zusaetzlich gesetzt werden")
     lay.add_argument("--sort", choices=["hue", "light"], default="hue",
                      help="hue: Farbverlauf links->rechts; light: hell oben -> dunkel unten")
     lay.add_argument("--layout", choices=["mixed", "squares"], default="mixed",
                      help="mixed: Quer-/Hoch-/Quadratformate gemischt (chaotisch); squares: alles quadratisch")
     lay.add_argument("--seed", type=int, default=7, help="Zufallswert fuer den gemischten Modus")
+    rnd = ap.add_argument_group("Darstellung des Motivs")
+    rnd.add_argument("--render", choices=["dim", "color"], default="dim",
+                     help="dim: Motiv in voller Farbe, Rest abgedunkelt (Standard);\n"
+                          "color: Bilder werden nach ihrer Farbe verteilt, das Motiv entsteht "
+                          "aus den Farben der Bilder selbst")
+    rnd.add_argument("--text-color", default="auto",
+                     help="Zielfarbe des Motivs bei --render color, z. B. '#f0d040' oder 'auto'")
+    rnd.add_argument("--bg-color", default="auto",
+                     help="Zielfarbe des Hintergrunds bei --render color, z. B. '#203050' oder 'auto'")
+    rnd.add_argument("--text-tone", choices=["light", "dark"], default="light",
+                     help="Bei auto-Farben: Motiv aus den hellen (Standard) oder dunklen Bildern")
+    rnd.add_argument("--tint", type=float, default=0.5,
+                     help="Hoechstens so stark werden unpassende Bilder eingefaerbt (0-1, Standard 0.5)")
+    rnd.add_argument("--tolerance", type=float, default=12,
+                     help="Farbabweichung (Delta E), die ohne Einfaerben akzeptiert wird (Standard 12)")
+    rnd.add_argument("--edge", type=float, default=0.4,
+                     help="Mindest-Einfaerbung fuer Bilder auf der Motivkante (0-1, Standard 0.4)")
+    rnd.add_argument("--min-contrast", type=float, default=50,
+                     help="Mindest-Helligkeitsabstand Motiv/Hintergrund (L*, Standard 50, 0 = aus); "
+                          "wird er unterschritten, wird zusaetzlich abgedunkelt")
     flt = ap.add_argument_group("Filter")
     flt.add_argument("--drop-blurry", type=float, default=0.15, help="Anteil unschaerfster Bilder (0-1)")
     ap.add_argument("--out", default="mosaik", help="Ausgabe-Basisname")
@@ -441,6 +604,15 @@ def main():
     if len(infos) < 10:
         sys.exit("Zu wenige lesbare Bilder.")
 
+    # Motiv-Maske (wird bei --render color schon fuer die Verteilung gebraucht)
+    if args.text:
+        mask = mask_text(W, H, args.text)
+    elif args.shape:
+        mask = mask_shape(W, H, args.shape)
+    else:
+        mask = mask_file(W, H, args.mask, args.invert_mask)
+    color_mode = args.render == "color"
+
     # 3) Auswahl + 4) Anordnung
     if args.layout == "mixed":
         unit = tile // 2
@@ -448,43 +620,88 @@ def main():
         area = {0: 4, 1: 6, 2: 6}
         avg = sum(area[d["orient"]] for d in infos) / len(infos)
         need = int(U * V / avg * 1.25) + 5
-        pool = filter_and_pick(infos, min(need, len(infos)), args.drop_blurry)
+        if color_mode:  # moeglichst viele Kandidaten, damit fuer jede Farbe etwas passt
+            pool = filter_and_pick(infos, len(infos), args.drop_blurry, fill=False)
+        else:
+            pool = filter_and_pick(infos, min(need, len(infos)), args.drop_blurry)
         placements = pack_mixed(pool, U, V, args.seed)
+    else:
+        unit = tile
+        U, V = args.cols, rows
+        if color_mode:
+            pool = filter_and_pick(infos, len(infos), args.drop_blurry, fill=False)
+            placements = [(r, c, 1, 1, None) for r in range(rows) for c in range(args.cols)]
+        else:
+            chosen = filter_and_pick(infos, n_cells, args.drop_blurry)
+            grid = arrange(chosen, args.cols, rows, args.sort)
+            placements = [(r, c, 1, 1, grid[r][c]) for r in range(rows) for c in range(args.cols)]
+
+    if color_mode:
+        ucov = np.asarray(mask.resize((U, V), Image.BOX), dtype=np.float64) / 255.0
+        cov = np.array([ucov[r:r + h, c:c + w].mean() for r, c, w, h, _ in placements])
+        frac = float(np.asarray(mask.resize((max(1, W // 8), max(1, H // 8)), Image.BOX)).mean() / 255)
+        a_text, a_bg = auto_colors(pool, frac, args.text_tone)
+        text_rgb = a_text if args.text_color == "auto" else parse_color(args.text_color)
+        bg_rgb = a_bg if args.bg_color == "auto" else parse_color(args.bg_color)
+        hexc = lambda c: "#%02x%02x%02x" % tuple(int(round(x * 255)) for x in c)
+        tag = lambda c, a: hexc(c) + (" (auto, nur Helligkeit)" if a == "auto" else "")
+        print(f"Farbdarstellung: Motiv {tag(text_rgb, args.text_color)}, "
+              f"Hintergrund {tag(bg_rgb, args.bg_color)}, "
+              f"Motivanteil {frac:.0%}, {len(pool)} Kandidaten")
+        w_text = 0.15 if args.text_color == "auto" else 1.0
+        w_bg = 0.15 if args.bg_color == "auto" else 1.0
+        placements, targets, wabs = assign_by_color(
+            placements, pool, cov, text_rgb, bg_rgb, w_text, w_bg, args.layout == "mixed", args.seed)
+    if args.layout == "mixed":
         n_quer = sum(1 for p in placements if p[4]["orient"] == 1)
         n_hoch = sum(1 for p in placements if p[4]["orient"] == 2)
         print(f"Gemischtes Layout: {len(placements)} Felder "
               f"({n_quer} quer, {n_hoch} hoch, Rest quadratisch)")
-        chosen = [p[4] for p in placements]
-    else:
-        unit = tile
-        chosen = filter_and_pick(infos, n_cells, args.drop_blurry)
-        grid = arrange(chosen, args.cols, rows, args.sort)
-        placements = [(r, c, 1, 1, grid[r][c]) for r in range(rows) for c in range(args.cols)]
+    chosen = [p[4] for p in placements]
+    if color_mode:
+        used_ids = {id(d) for d in chosen}
+        for d in pool:
+            if id(d) not in used_ids:
+                d["reason"] = "nicht benoetigt (Farbe passte schlechter)"
 
     # Kacheln zeichnen
     gap = round(args.gap_mm / 25.4 * args.dpi)
     col = Image.new("RGB", (W, H), args.gap_color)
     cache_tiles = {}
-    for r, c, w, h, d in placements:
+    des, n_tinted = [], 0
+    for j, (r, c, w, h, d) in enumerate(placements):
         pw, ph = w * unit - gap, h * unit - gap
         key = (str(d["path"]), pw, ph)
         if key not in cache_tiles:
             im = ImageOps.exif_transpose(Image.open(d["path"])).convert("RGB")
             cache_tiles[key] = ImageOps.fit(im, (pw, ph), Image.LANCZOS)
-        col.paste(cache_tiles[key], (c * unit + gap // 2, r * unit + gap // 2))
+        x0, y0 = c * unit + gap // 2, r * unit + gap // 2
+        tile_im = cache_tiles[key]
+        if color_mode:
+            mc = np.asarray(mask.crop((x0, y0, x0 + pw, y0 + ph)))
+            arr, de, strength = tint_tile(np.asarray(tile_im), mc, targets[j], wabs[j],
+                                          text_rgb, bg_rgb, w_text, w_bg,
+                                          args.tint, args.tolerance, args.edge)
+            des.append(de)
+            n_tinted += strength > 0.05
+            tile_im = Image.fromarray(arr)
+        col.paste(tile_im, (x0, y0))
     print("Kacheln gesetzt")
+    if color_mode:
+        print(f"Farbabweichung der Bilder (Delta E): Median {np.median(des):.0f}, "
+              f"90 % unter {np.quantile(des, 0.9):.0f}; eingefaerbt: {n_tinted}/{len(placements)}")
 
     # 5) Motiv
-    if args.text:
-        mask = mask_text(W, H, args.text)
-    elif args.shape:
-        mask = mask_shape(W, H, args.shape)
+    dim = args.dim if args.dim is not None else (0.0 if color_mode else 1.0)
+    if dim > 0:
+        bg = make_background(col, args.background)
+        if dim < 1.0:
+            bg = Image.blend(col, bg, dim)
+        final = Image.composite(col, bg, mask)
     else:
-        mask = mask_file(W, H, args.mask, args.invert_mask)
-    bg = make_background(col, args.background)
-    if args.dim < 1.0:
-        bg = Image.blend(col, bg, max(0.0, args.dim))
-    final = Image.composite(col, bg, mask)
+        final = col
+    if color_mode and args.min_contrast > 0:
+        final = ensure_contrast(final, mask, args.min_contrast)
 
     # 6) Ausgabe
     out = Path(args.out)
