@@ -23,10 +23,12 @@ Die Fotos können alles sein: Essen, Autos, Tiere, Urlaub, Familie, Kinderzeichn
 ```bash
 git clone https://github.com/lix-src/tessera.git
 cd tessera
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Python 3.9 oder neuer.
+Python 3.9 oder neuer. Das virtuelle Environment (`.venv`) ist nötig, wenn `pip` auf deinem System `externally-managed-environment` meldet, z. B. bei Homebrew-Python auf dem Mac. In jedem neuen Terminal vorher `source .venv/bin/activate` ausführen.
 
 ## Benutzung
 
@@ -45,6 +47,8 @@ python3 tessera.py --input-dir ./fotos --text "HELLO" --out mosaik
 python3 tessera.py --input-dir ./fotos --shape heart --background light --out herz
 python3 tessera.py --input-dir ./fotos --mask meine_form.png --out form
 ```
+
+Der Album-Name darf auch ein eindeutiger Teilname sein, alternativ geht die Album-ID. Geteilte Alben werden mitgefunden. Zum Testen reichen `--dpi 40 --cols 30`, das ist in Sekunden fertig.
 
 Tipp: Lege in Immich vorher ein Album an, z. B. über die Suche nach „Katze“ oder „Auto“. Dann alles markieren und zum Album hinzufügen.
 
@@ -77,3 +81,10 @@ Ein Bild sollte mindestens 4–5 cm groß sein, damit man bei Armlänge noch erk
 ## Lizenz
 
 MIT, siehe [LICENSE](LICENSE).
+
+## Fehlersuche (Immich)
+
+- **HTTP 401/403:** API-Key falsch oder ohne Rechte. Beim Erstellen „Alle“ wählen oder mindestens `album.read`, `asset.read`, `asset.view`.
+- **„Album nicht gefunden“:** Die Fehlermeldung listet alle Alben, die der Key sieht. Gehört das Album einem anderen Benutzer, brauchst du dessen Key oder das Album muss mit dir geteilt sein.
+- **0 Bilder:** Das Album enthält nur Videos, oder der Key hat kein `asset.read`.
+- **„Keine JSON-Antwort“:** Die URL zeigt nicht direkt auf Immich (Reverse-Proxy-Unterpfad?).
