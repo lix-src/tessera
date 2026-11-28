@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+immich_cache/
+mosaik*.jpg
+mosaik*.pdf
+mosaik*_vorschau.jpg
+mosaik*_auswahl.csv
+.env
+.venv/
