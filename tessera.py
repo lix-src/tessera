@@ -37,6 +37,12 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+try:  # optional: HEIC/HEIF-Fotos (iPhone) lesen, pip install pillow-heif
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except ImportError:
+    pass
+
 Image.MAX_IMAGE_PIXELS = None
 EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".tif", ".tiff"}
 
@@ -510,7 +516,7 @@ def ensure_contrast(final, mask, min_contrast):
 
 
 # ----------------------------------------------------------------- main -----
-def main():
+def build_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     src = ap.add_argument_group("Quelle")
     src.add_argument("--immich", help="Immich-URL, z. B. https://immich.example.de")
@@ -525,18 +531,18 @@ def main():
     shp.add_argument("--mask", help="Eigenes Bild (weiss = Motiv, schwarz = Hintergrund)")
     shp.add_argument("--invert-mask", action="store_true", help="Maske umkehren")
     lay = ap.add_argument_group("Layout")
-    lay.add_argument("--width-cm", type=float, default=150)
-    lay.add_argument("--height-cm", type=float, default=100)
+    lay.add_argument("--width-cm", type=float, default=150, help="Druckbreite in cm (Standard 150)")
+    lay.add_argument("--height-cm", type=float, default=100, help="Druckhoehe in cm (Standard 100)")
     lay.add_argument("--cols", type=int, default=36, help="Bilder pro Reihe (Standard 36 -> ca. 4,2 cm)")
     lay.add_argument("--dpi", type=int, default=100, help="Druckaufloesung (Plane: 100-150)")
-    lay.add_argument("--gap-mm", type=float, default=1.0, help="Fuge zwischen Bildern")
-    lay.add_argument("--gap-color", default="#ffffff")
+    lay.add_argument("--gap-mm", type=float, default=1.0, help="Fuge zwischen Bildern in mm (0 = keine)")
+    lay.add_argument("--gap-color", default="#ffffff", help="Farbe der Fuge (Standard weiss)")
     lay.add_argument("--background", choices=["dark", "light", "mono"], default="dark",
                      help="Wie der Bereich ausserhalb des Motivs aussieht")
     lay.add_argument("--dim", type=float, default=None,
                      help="Staerke der Abdunklung ausserhalb des Motivs: 1 = voll (Standard bei "
                           "--render dim), 0.5 = halb, 0 = keine. Bei --render color "
-                          "standardmaessig 0, kann aber zusaetzlich gesetzt werden")
+                          "standardmaessig 0, kann aber zusaetzlich gesetzt werden. Leer = Standard")
     lay.add_argument("--sort", choices=["hue", "light"], default="hue",
                      help="hue: Farbverlauf links->rechts; light: hell oben -> dunkel unten")
     lay.add_argument("--layout", choices=["mixed", "squares"], default="mixed",
@@ -564,8 +570,12 @@ def main():
                           "wird er unterschritten, wird zusaetzlich abgedunkelt")
     flt = ap.add_argument_group("Filter")
     flt.add_argument("--drop-blurry", type=float, default=0.15, help="Anteil unschaerfster Bilder (0-1)")
-    ap.add_argument("--out", default="mosaik", help="Ausgabe-Basisname")
-    args = ap.parse_args()
+    ap.add_argument("--out", default="mosaik", help="Ausgabe-Basisname (Pfad ohne Endung)")
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
 
     if not (args.text or args.shape or args.mask):
         sys.exit("Bitte --text, --shape oder --mask angeben.")

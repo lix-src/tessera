@@ -7,3 +7,6 @@ mosaik*_vorschau.jpg
 mosaik*_auswahl.csv
 .env
 .venv/
+build/
+dist/
+*.spec

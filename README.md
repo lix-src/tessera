@@ -30,7 +30,19 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Python 3.9 oder neuer. Das virtuelle Environment (`.venv`) ist nötig, wenn `pip` auf deinem System `externally-managed-environment` meldet, z. B. bei Homebrew-Python auf dem Mac. In jedem neuen Terminal vorher `source .venv/bin/activate` ausführen.
+Python 3.9 oder neuer. `pillow-heif` ist optional und nur für HEIC-Fotos (iPhone) nötig. Das virtuelle Environment (`.venv`) ist nötig, wenn `pip` auf deinem System `externally-managed-environment` meldet, z. B. bei Homebrew-Python auf dem Mac. In jedem neuen Terminal vorher `source .venv/bin/activate` ausführen.
+
+## Windows-Programm mit Oberfläche
+
+Für Windows gibt es `Tessera.exe`: ein einzelnes Programm mit grafischer Oberfläche, ohne Python-Installation. Alle Abhängigkeiten (Python, Pillow, NumPy, HEIC-Unterstützung) sind enthalten.
+
+**Herunterladen:** auf GitHub unter *Actions → Windows-EXE bauen → letzter erfolgreicher Lauf → Artifacts → Tessera-Windows* (ZIP mit der EXE). Bei einem Versions-Tag (`v1.0` usw.) liegt die EXE zusätzlich unter *Releases*.
+
+**Bedienung:** Die Reiter *Quelle, Motiv, Layout, Darstellung, Filter, Ausgabe* enthalten alle Parameter der Kommandozeile mit Erklärung. *Mosaik erstellen* startet, das Protokoll zeigt den Fortschritt, danach öffnet *Vorschau öffnen* das Ergebnis. Die Einstellungen werden in `%USERPROFILE%\.tessera_gui.json` gemerkt (der Immich-API-Key nicht). *Befehl kopieren* legt den passenden Kommandozeilen-Befehl in die Zwischenablage.
+
+Hinweis: Die EXE ist nicht signiert. Windows SmartScreen warnt deshalb beim ersten Start; über *Weitere Informationen → Trotzdem ausführen* lässt sie sich starten.
+
+Die Oberfläche läuft auch ohne EXE auf jedem System mit Python: `python3 tessera_gui.py` (unter Linux ggf. vorher `sudo apt install python3-tk`).
 
 ## Benutzung
 
